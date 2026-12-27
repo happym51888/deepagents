@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import codecs
-import io
 import logging
 import os
 import subprocess
@@ -56,13 +55,31 @@ def _read_available(pipe: IO[str]) -> bytes | None:
         raise
 
 
-def _make_decoder(pipe: IO[str] | None) -> io.IncrementalNewlineDecoder | None:
-    """Build an incremental decoder matching one text-mode pipe."""
+def _decode_output(pipe: IO[str] | None, chunks: list[bytes], *, final: bool) -> str:
+    """Decode one captured stream as UTF-8, or with the pipe's encoding if that fails.
+
+    Git, Node.js, and most other cross-platform tools write UTF-8 whatever the
+    Windows code page is, but `cmd` built-ins write text in the code page. Text in
+    a legacy code page is rarely valid UTF-8, so trying UTF-8 first reads both.
+
+    Args:
+        pipe: Text-mode pipe that supplies the fallback encoding and error handler.
+        chunks: Bytes read from the pipe so far.
+        final: Whether the stream has ended. If not, an incomplete character at
+            the end is left out.
+
+    Returns:
+        Decoded text with every line ending normalized to LF.
+    """
     if pipe is None:
-        return None
+        return ""
     stream = cast("TextIO", pipe)
-    decoder = codecs.getincrementaldecoder(stream.encoding)(stream.errors or "strict")
-    return io.IncrementalNewlineDecoder(decoder, translate=True)
+    data = b"".join(chunks)
+    try:
+        output = codecs.getincrementaldecoder("utf-8")().decode(data, final=final)
+    except UnicodeDecodeError:
+        output = codecs.getincrementaldecoder(stream.encoding)(stream.errors or "strict").decode(data, final=final)
+    return output.replace("\r\n", "\n").replace("\r", "\n")
 
 
 class WindowsProcessReader:
@@ -73,11 +90,11 @@ class WindowsProcessReader:
     the pipes to stop waiting for a descendant that inherited them. This reader
     polls instead, which leaves the caller free to close the pipes at any time.
 
-    The process must be in text mode, because the reader takes the encoding and
-    error handler from each pipe. Nothing may read the pipes before this reader
-    is created. Each pipe is decoded incrementally as it is read, so repeated
-    calls to `communicate` keep the text already decoded, and an encoded
-    character split across two reads is held until the rest of it arrives.
+    The process must be in text mode, because the reader takes the fallback
+    encoding and error handler from each pipe. Nothing may read the pipes before
+    this reader is created. Bytes stay buffered until the output is needed, so
+    repeated calls to `communicate` keep what was already read, and the encoding
+    is chosen from the whole stream instead of a single read.
 
     The caller owns termination and pipe cleanup if `communicate` raises.
     """
@@ -86,27 +103,32 @@ class WindowsProcessReader:
         """Retain a newly created text-mode process before any pipe reads."""
         self._process = process
         self._pipes = (process.stdout, process.stderr)
-        self._decoders = tuple(_make_decoder(pipe) for pipe in self._pipes)
         # Retain chunks separately so each read does not copy all prior output.
-        self._chunks: list[list[str]] = [[], []]
+        self._chunks: list[list[bytes]] = [[], []]
 
     def snapshot(self) -> tuple[str, str]:
-        """Join decoded output only when execution reaches its final timeout."""
-        return "".join(self._chunks[0]), "".join(self._chunks[1])
+        """Decode captured output only when execution reaches its final timeout."""
+        return self._decode(final=False)
+
+    def _decode(self, *, final: bool) -> tuple[str, str]:
+        """Decode everything read from both pipes so far."""
+        return (
+            _decode_output(self._pipes[0], self._chunks[0], final=final),
+            _decode_output(self._pipes[1], self._chunks[1], final=final),
+        )
 
     def _read(self) -> bool:
         """Read one bounded chunk from each open pipe without starving either."""
         progress = False
-        for index, (pipe, decoder) in enumerate(zip(self._pipes, self._decoders, strict=True)):
-            if pipe is None or decoder is None or pipe.closed:
+        for index, pipe in enumerate(self._pipes):
+            if pipe is None or pipe.closed:
                 continue
             data = _read_available(pipe)
             if data is not None:
                 progress = True
-                # Empty bytes mean EOF, which is where a still-incomplete
-                # character is a decoding error rather than a short read.
-                self._chunks[index].append(decoder.decode(data, final=not data))
-                if not data:
+                if data:
+                    self._chunks[index].append(data)
+                else:
                     pipe.close()
         return progress
 
@@ -136,6 +158,6 @@ class WindowsProcessReader:
                 raise subprocess.TimeoutExpired(self._process.args, timeout)
             progress = self._read()
             if all(pipe is None or pipe.closed for pipe in self._pipes) and self._process.poll() is not None:
-                return "".join(self._chunks[0]), "".join(self._chunks[1])
+                return self._decode(final=True)
             if not progress:
                 time.sleep(min(remaining, _POLL_INTERVAL))

@@ -121,6 +121,21 @@ async def test_local_shell_backend_replaces_undefined_locale_bytes(tmp_path: Pat
     assert (tmp_path / "finished").exists()
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="requires Windows code page decoding")
+@pytest.mark.parametrize("asynchronous", [False, True], ids=["sync", "async"])
+async def test_local_shell_backend_reads_utf8_and_code_page_output_on_windows(tmp_path: Path, *, asynchronous: bool) -> None:
+    """UTF-8 output is readable on a legacy code page, and so is output in that code page."""
+    text = "数据库连接失败"
+    script = tmp_path / "output.py"
+    script.write_text(f"import os\nos.write(1, {text.encode()!r})\nos.write(2, {text.encode('cp936')!r})\n")
+    command = subprocess.list2cmdline([sys.executable, str(script)])
+    backend = LocalShellBackend(root_dir=tmp_path, inherit_env=True)
+    with patch("subprocess._text_encoding", return_value="cp936"):
+        result = await backend.aexecute(command) if asynchronous else backend.execute(command)
+    assert result.exit_code == 0
+    assert result.output == f"{text}\n[stderr] {text}"
+
+
 @_POSIX_SHELL_ONLY
 @pytest.mark.parametrize("asynchronous", [False, True], ids=["sync", "async"])
 async def test_local_shell_backend_timeout_stops_descendant(tmp_path: Path, *, asynchronous: bool) -> None:

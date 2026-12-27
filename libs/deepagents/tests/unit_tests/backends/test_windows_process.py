@@ -94,6 +94,54 @@ def test_windows_reader_replaces_undefined_locale_bytes() -> None:
         process.stderr.close()
 
 
+@pytest.mark.parametrize("encoding", ["utf-8", "cp936"])
+def test_output_is_decoded_as_utf8_before_the_code_page(encoding: str) -> None:
+    """Tools that write UTF-8 and `cmd` built-ins that write the code page are both readable."""
+    data = "数据库连接失败\r\n".encode(encoding)
+    process = _process(encoding="cp936", errors="replace")
+    process.poll.return_value = 0
+    try:
+        # Split inside the first character so no single read can identify the encoding.
+        with patch.object(windows_process, "_read_available", side_effect=[data[:1], None, data[1:], b"", b""]):
+            assert WindowsProcessReader(process).communicate(timeout=1) == ("数据库连接失败\n", "")
+    finally:
+        process.stdout.close()
+        process.stderr.close()
+
+
+def test_streams_choose_their_encoding_independently() -> None:
+    """A UTF-8 tool can write to stdout while the shell reports an error in the code page."""
+    process = _process(encoding="cp936", errors="replace")
+    process.poll.return_value = 0
+    chunks = ["数据库连接失败".encode(), "数据库连接失败".encode("cp936"), b"", b""]
+    try:
+        with patch.object(windows_process, "_read_available", side_effect=chunks):
+            assert WindowsProcessReader(process).communicate(timeout=1) == ("数据库连接失败", "数据库连接失败")
+    finally:
+        process.stdout.close()
+        process.stderr.close()
+
+
+def test_timeout_snapshot_decodes_utf8_cut_inside_a_character() -> None:
+    """An incomplete last character must not switch the snapshot to the code page."""
+    process = _process(encoding="cp936", errors="replace")
+    process.poll.return_value = None
+    reader = WindowsProcessReader(process)
+    try:
+        with (
+            patch.object(windows_process, "_read_available", side_effect=["数据库连接失败".encode()[:-1], None, None, None]),
+            patch.object(windows_process.time, "monotonic", side_effect=chain([0, 0], repeat(5))),
+            patch.object(windows_process.time, "sleep"),
+            pytest.raises(subprocess.TimeoutExpired),
+        ):
+            reader.communicate(timeout=1)
+
+        assert reader.snapshot() == ("数据库连接失", "")
+    finally:
+        process.stdout.close()
+        process.stderr.close()
+
+
 def test_exited_shell_does_not_discard_descendant_output() -> None:
     process = _process()
     process.poll.return_value = 0
