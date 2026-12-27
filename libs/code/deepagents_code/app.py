@@ -15464,6 +15464,7 @@ class DeepAgentsApp(App):
 
         refresh_started = False
         try:
+            from deepagents_code._shell_output import decode_shell_output
             from deepagents_code.config import restore_user_langsmith_env
 
             shell_env = os.environ.copy()
@@ -15505,8 +15506,8 @@ class DeepAgentsApp(App):
             self._schedule_git_branch_refresh()
             refresh_started = True
 
-            output = (stdout_bytes or b"").decode(errors="replace").strip()
-            stderr_text = (stderr_bytes or b"").decode(errors="replace").strip()
+            output = decode_shell_output(stdout_bytes).strip()
+            stderr_text = decode_shell_output(stderr_bytes).strip()
             if stderr_text:
                 output += f"\n[stderr]\n{stderr_text}"
 

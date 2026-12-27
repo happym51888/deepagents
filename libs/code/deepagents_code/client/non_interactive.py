@@ -2781,6 +2781,7 @@ async def _run_startup_command(
     import sys
     from pathlib import Path
 
+    from deepagents_code._shell_output import decode_shell_output
     from deepagents_code.config import restore_user_langsmith_env
 
     if not quiet:
@@ -2815,8 +2816,8 @@ async def _run_startup_command(
         console.print("[yellow]Warning:[/yellow] startup command timed out (60s limit)")
         return
 
-    stdout_text = (stdout_bytes or b"").decode(errors="replace").rstrip("\n")
-    stderr_text = (stderr_bytes or b"").decode(errors="replace").rstrip("\n")
+    stdout_text = decode_shell_output(stdout_bytes).rstrip("\n")
+    stderr_text = decode_shell_output(stderr_bytes).rstrip("\n")
     if stdout_text:
         # Wrap in `Text` so Rich treats the shell output as literal — otherwise
         # brackets in tool output (e.g. `[INFO]`, `[1/3]`) would be parsed as
