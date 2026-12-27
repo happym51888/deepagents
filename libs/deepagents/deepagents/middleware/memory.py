@@ -173,17 +173,18 @@ MEMORY_SYSTEM_PROMPT = """<agent_memory>
 # Alternatives are tried left to right at each position, so code spans and
 # fenced blocks are consumed (and kept) before a `<!--` inside them can start
 # a comment match. Ambiguous input errs toward keeping text: an unclosed fence
-# runs to the end of the file, as in CommonMark.
+# runs to the end of the file, as in CommonMark. `$` only matches before `\n`, so
+# line ends allow an optional `\r` for files saved with CRLF.
 _COMMENT_OR_CODE_RE = re.compile(
     # Fenced block at any indentation (so blocks nested in list items count),
     # closed by a line with the same fence character and at least as many.
     # A backtick fence's info string can't contain backticks (CommonMark), so
     # a line like "```py``` is inline" is a code span, not an opening fence.
-    r"^[ \t]*(?P<bt>`{3,})[^`\n]*$.*?(?:^[ \t]*(?P=bt)`*[ \t]*$|\Z)"
-    r"|^[ \t]*(?P<tl>~{3,}).*?(?:^[ \t]*(?P=tl)~*[ \t]*$|\Z)"
+    r"^[ \t]*(?P<bt>`{3,})[^`\n]*$.*?(?:^[ \t]*(?P=bt)`*[ \t]*\r?$|\Z)"
+    r"|^[ \t]*(?P<tl>~{3,}).*?(?:^[ \t]*(?P=tl)~*[ \t]*\r?$|\Z)"
     # Inline code span: a backtick run closed by a run of the same length,
     # not crossing a blank line.
-    r"|(?<!`)(?P<ticks>`+)(?!`)(?:(?!\n[ \t]*\n).)+?(?<!`)(?P=ticks)(?!`)"
+    r"|(?<!`)(?P<ticks>`+)(?!`)(?:(?!\n[ \t]*\r?\n).)+?(?<!`)(?P=ticks)(?!`)"
     r"|(?P<comment><!--.*?-->)",
     re.DOTALL | re.MULTILINE,
 )

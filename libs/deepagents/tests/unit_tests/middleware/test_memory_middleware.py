@@ -1261,3 +1261,35 @@ def test_triple_backtick_inline_span_at_line_start_is_not_a_fence(tmp_path: Path
     assert "```py``` is the syntax" in injected
     assert "more" in injected
     assert "authoring note" not in injected
+
+
+@pytest.mark.parametrize("newline", [pytest.param("\n", id="lf"), pytest.param("\r\n", id="crlf")])
+@pytest.mark.parametrize(
+    "code",
+    [
+        pytest.param("```html\n<!-- literal -->\n```", id="backtick-fence"),
+        pytest.param("~~~\n<!-- literal -->\n~~~", id="tilde-fence"),
+        pytest.param("- step\n    ```html\n    <!-- literal -->\n    ```", id="fence-nested-in-list-item"),
+    ],
+)
+def test_html_comment_after_fenced_block_is_stripped(tmp_path: Path, code: str, newline: str) -> None:
+    """A closing fence ends the block whatever the line endings, so later comments are removed."""
+    content = f"{code}\n\n<!-- authoring note -->\nRun pytest.\n".replace("\n", newline)
+
+    injected = _inject_memory(tmp_path, content)
+
+    assert "<!-- literal -->" in injected
+    assert "authoring note" not in injected
+    assert "Run pytest." in injected
+
+
+@pytest.mark.parametrize("newline", [pytest.param("\n", id="lf"), pytest.param("\r\n", id="crlf")])
+def test_unpaired_backticks_in_separate_paragraphs_do_not_keep_comment(tmp_path: Path, newline: str) -> None:
+    """A code span can't cross a blank line, so a comment between two stray backticks is removed."""
+    content = "Open the console with the ` key.\n\n<!-- authoring note -->\n\nPress ` again to close it.\n".replace("\n", newline)
+
+    injected = _inject_memory(tmp_path, content)
+
+    assert "authoring note" not in injected
+    assert "Open the console with the ` key." in injected
+    assert "Press ` again to close it." in injected
